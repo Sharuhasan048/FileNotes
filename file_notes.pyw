@@ -18,8 +18,9 @@ HOVER_DELAY = 0.40
 POLL_INTERVAL = 0.12
 TEXT_EXTS = {".ino", ".py", ".cpp", ".c", ".h", ".m", ".js", ".ts", ".md", ".txt"}
 
-# Win32 RegisterHotKey constants: Alt + N (no low-level keyboard hook)
+# Win32 RegisterHotKey constants: Ctrl + Alt + N (avoids Alt menu-bar focus steal)
 MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
 MOD_NOREPEAT = 0x4000
 VK_N = 0x4E
 WM_HOTKEY = 0x0312
@@ -163,9 +164,8 @@ def run_app():
     import win32event
     import win32gui
 
-    # Single-instance guard so double-clicking .pyw twice never spawns duplicate listeners.
     mutex = win32event.CreateMutex(None, False, "Global\\FileNotesSingleInstanceMutex")
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+    if ctypes.windll.kernel32.GetLastError() == 183:
         return
 
     def get_active_tab_title(hwnd: int) -> str | None:
@@ -180,50 +180,48 @@ def run_app():
             pass
         return None
 
-    def get_shell_doc_for_hwnd(hwnd: int):
-        """Queries Windows Shell COM directly—no clipboard or simulated keystrokes."""
-        pythoncom.CoInitialize()
-        try:
-            shell = win32com.client.Dispatch("Shell.Application")
-            matches = []
-            for w in shell.Windows():
+    def _find_shell_window(hwnd: int):
+        """Must be called inside an active pythoncom.CoInitialize() block."""
+        shell = win32com.client.Dispatch("Shell.Application")
+        matches = []
+        for w in shell.Windows():
+            try:
+                if int(w.HWND) == hwnd:
+                    matches.append(w)
+            except Exception:
+                continue
+        if not matches:
+            return None
+        if len(matches) == 1:
+            return matches[0]
+        tab_title = get_active_tab_title(hwnd)
+        if tab_title:
+            for w in matches:
                 try:
-                    if int(w.HWND) == hwnd:
-                        matches.append(w)
+                    folder_path = _url_to_path(w.LocationURL) or w.Document.Folder.Self.Path
+                    if Path(folder_path).name.lower() == tab_title.lower() or folder_path.lower().startswith(tab_title.lower()):
+                        return w
                 except Exception:
                     continue
-            if not matches:
-                return None
-            if len(matches) == 1:
-                return matches[0].Document
-            # Windows 11 tabbed Explorer: match selected tab title against folder name.
-            tab_title = get_active_tab_title(hwnd)
-            if tab_title:
-                for w in matches:
-                    try:
-                        folder_path = _url_to_path(w.LocationURL) or w.Document.Folder.Self.Path
-                        if Path(folder_path).name.lower() == tab_title.lower() or folder_path.lower().startswith(tab_title.lower()):
-                            return w.Document
-                    except Exception:
-                        continue
-            return matches[-1].Document
-        finally:
-            pythoncom.CoUninitialize()
+        return matches[-1]
 
     def get_selected_path() -> str | None:
         hwnd = win32gui.GetForegroundWindow()
         cls = win32gui.GetClassName(hwnd)
         if cls == "CabinetWClass":
-            doc = get_shell_doc_for_hwnd(hwnd)
-            if doc:
-                try:
-                    items = doc.SelectedItems()
+            pythoncom.CoInitialize()
+            try:
+                w = _find_shell_window(hwnd)
+                if w:
+                    items = w.Document.SelectedItems()
                     if items.Count > 0:
                         p = items.Item(0).Path
                         if os.path.exists(p):
                             return p
-                except Exception:
-                    pass
+            except Exception:
+                pass
+            finally:
+                pythoncom.CoUninitialize()
         # Fallback for Desktop or Open/Save File Picker (#32770): read focused UIA item.
         try:
             focused = auto.GetFocusedControl()
@@ -247,15 +245,17 @@ def run_app():
         if cls in ("Progman", "WorkerW"):
             return str(Path.home() / "Desktop")
         if cls == "CabinetWClass":
-            doc = get_shell_doc_for_hwnd(hwnd)
-            if doc:
-                try:
-                    p = doc.Folder.Self.Path
-                    if os.path.isdir(p):
+            pythoncom.CoInitialize()
+            try:
+                w = _find_shell_window(hwnd)
+                if w:
+                    p = _url_to_path(w.LocationURL) or w.Document.Folder.Self.Path
+                    if p and os.path.isdir(p):
                         return p
-                except Exception:
-                    pass
-        # Fallback for Open/Save File Picker (#32770)
+            except Exception:
+                pass
+            finally:
+                pythoncom.CoUninitialize()
         try:
             win = auto.ControlFromHandle(hwnd)
             for ctrl, _ in auto.WalkControl(win, maxDepth=10):
@@ -306,7 +306,6 @@ def run_app():
         txt = tk.Text(win, height=6, bg="#2B2B2B", fg="#FFFFFF", insertbackground="#FFFFFF", font=("Segoe UI", 10), wrap="word", bd=0, padx=8, pady=6)
         txt.pack(fill="both", expand=True, padx=12, pady=4)
         txt.insert("1.0", catalog.get(target_path) or "")
-        txt.focus_set()
 
         btns = tk.Frame(win, bg="#202020")
         btns.pack(fill="x", padx=12, pady=(4, 10))
@@ -333,11 +332,13 @@ def run_app():
         win.bind("<Control-Return>", save)
         win.bind("<Escape>", close_win)
         win.protocol("WM_DELETE_WINDOW", close_win)
+        win.lift()
+        win.focus_force()
+        txt.focus_set()
 
     def hotkey_loop():
-        """Uses native Win32 RegisterHotKey so Alt+N never hangs or interferes with modifiers."""
         user32 = ctypes.windll.user32
-        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_N):
+        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_N):
             return
         msg = wintypes.MSG()
         try:
@@ -373,7 +374,6 @@ def run_app():
                     continue
                 try:
                     ctrl = auto.ControlFromPoint(x, y)
-                    # Walk up to ListItemControl so hovering over Size/Date columns still resolves the item name.
                     item_ctrl = ctrl
                     for _ in range(4):
                         if not item_ctrl or item_ctrl.ControlTypeName == "ListItemControl":
