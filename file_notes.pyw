@@ -1,6 +1,5 @@
 import ctypes
 from ctypes import wintypes
-from datetime import datetime
 import json
 import os
 import re
@@ -53,20 +52,18 @@ class Catalog:
         self.reload()
         return self.lookup.get(os.path.normcase(str(Path(target_path))))
 
-    def find_in_folder(self, folder: str, item_name: str) -> tuple[str, str] | None:
-        """Returns (resolved_path, note) matching exact filename or stem."""
+    def find_in_folder(self, folder: str, item_name: str) -> str | None:
         self.reload()
-        direct_path = str(Path(folder) / item_name)
-        direct_note = self.get(direct_path)
-        if direct_note:
-            return direct_path, direct_note
+        direct = self.get(os.path.join(folder, item_name))
+        if direct:
+            return direct
         folder_norm = os.path.normcase(str(Path(folder)))
         name_lower = item_name.lower()
         for full_path, note in self.data.items():
             p = Path(full_path)
             if os.path.normcase(str(p.parent)) == folder_norm:
                 if p.name.lower() == name_lower or p.stem.lower() == name_lower:
-                    return full_path, note
+                    return note
         return None
 
     def set(self, target_path: str, note: str):
@@ -97,31 +94,6 @@ def clear_folder_desktop_ini(folder_path: str):
             subprocess.run(["attrib", "-s", folder_path], capture_output=True, creationflags=flags)
     except OSError:
         pass
-
-
-def format_unified_tip(target_path: str, note: str) -> str:
-    """Combines the user's note and basic file/folder metadata into one unified tooltip."""
-    p = Path(target_path)
-    try:
-        st = p.stat()
-        modified = datetime.fromtimestamp(st.st_mtime).strftime("%d-%m-%Y %H:%M")
-        if p.is_dir():
-            entries = [e.name for e in os.scandir(p) if e.name.lower() != "desktop.ini"]
-            preview = ", ".join(entries[:4]) + ("..." if len(entries) > 4 else "")
-            meta = f"Modified: {modified}  |  Items: {len(entries)}"
-            if preview:
-                meta += f"\nContents: {preview}"
-        else:
-            size = float(st.st_size)
-            for unit in ("B", "KB", "MB", "GB"):
-                if size < 1024 or unit == "GB":
-                    size_str = f"{size:.0f} {unit}" if unit == "B" else f"{size:.2f} {unit}"
-                    break
-                size /= 1024
-            meta = f"Size: {size_str}  |  Modified: {modified}"
-        return f"{note}\n────────────────────\n{meta}"
-    except OSError:
-        return note
 
 
 def _extract_md_summary(text: str) -> str:
@@ -291,7 +263,6 @@ def run_app():
         return None
 
     def get_native_tooltip_bottom(x: int, y: int) -> int | None:
-        """Finds any visible native Win32 tooltip near the cursor so we never overlap it."""
         bottom = None
 
         def _enum_cb(hwnd, _):
@@ -311,13 +282,14 @@ def run_app():
     root = tk.Tk()
     root.withdraw()
 
+    # High-contrast compact badge with visible border so it never blends into dark Explorer.
     tip = tk.Toplevel(root)
     tip.overrideredirect(True)
     tip.attributes("-topmost", True)
-    tip.configure(bg="#1E1E1E")
+    tip.configure(bg="#2D3139", highlightbackground="#6B7280", highlightthickness=1)
     tip_label = tk.Label(
-        tip, text="", bg="#1E1E1E", fg="#F3F3F3", font=("Segoe UI", 9),
-        justify="left", wraplength=380, padx=10, pady=7, relief="solid", bd=1,
+        tip, text="", bg="#2D3139", fg="#F9FAFB", font=("Segoe UI", 9, "bold"),
+        justify="left", wraplength=340, padx=10, pady=5, bd=0,
     )
     tip_label.pack()
     tip.withdraw()
@@ -332,7 +304,6 @@ def run_app():
         screen_w = root.winfo_screenwidth()
         screen_h = root.winfo_screenheight()
 
-        # Place above the cursor so Windows' native tooltip below the cursor never covers it.
         pos_x = max(8, min(x + 12, screen_w - w - 8))
         pos_y = y - h - 14
         if pos_y < 8:
@@ -446,11 +417,10 @@ def run_app():
                     folder = get_folder_for_hwnd(hwnd)
                     if not folder:
                         continue
-                    hit = catalog.find_in_folder(folder, target_ctrl.Name)
-                    if hit:
-                        resolved_path, note = hit
+                    note = catalog.find_in_folder(folder, target_ctrl.Name)
+                    if note:
                         shown_for = (folder, target_ctrl.Name)
-                        root.after(0, show_tip, x, y, format_unified_tip(resolved_path, note))
+                        root.after(0, show_tip, x, y, note)
                 except Exception:
                     pass
 
@@ -474,10 +444,7 @@ def self_test():
         assert local_auto_suggest(str(zpath)) == "Local test skill"
 
         cat.set(str(ino), "ESP32 balance firmware")
-        hit = cat.find_in_folder(str(tmp), "file1")
-        assert hit is not None and hit[1] == "ESP32 balance firmware"
-        unified = format_unified_tip(hit[0], hit[1])
-        assert "ESP32 balance firmware" in unified and "Size:" in unified
+        assert cat.find_in_folder(str(tmp), "file1") == "ESP32 balance firmware"
         cat.set(str(ino), "")
         assert cat.get(str(ino)) is None
     print("FileNotes self-test passed.")
