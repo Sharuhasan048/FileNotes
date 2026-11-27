@@ -1,3 +1,5 @@
+import ctypes
+from ctypes import wintypes
 import json
 import os
 import re
@@ -6,15 +8,22 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 CATALOG_PATH = BASE_DIR / "catalog.json"
-HOTKEY = "alt+n"
 HOVER_DELAY = 0.40
 POLL_INTERVAL = 0.12
 TEXT_EXTS = {".ino", ".py", ".cpp", ".c", ".h", ".m", ".js", ".ts", ".md", ".txt"}
+
+# Win32 RegisterHotKey constants: Alt + N (no low-level keyboard hook)
+MOD_ALT = 0x0001
+MOD_NOREPEAT = 0x4000
+VK_N = 0x4E
+WM_HOTKEY = 0x0312
+HOTKEY_ID = 1
 
 
 class Catalog:
@@ -47,7 +56,6 @@ class Catalog:
         direct = self.get(os.path.join(folder, item_name))
         if direct:
             return direct
-        # Fallback matches stem when Windows Explorer hides file extensions.
         folder_norm = os.path.normcase(str(Path(folder)))
         name_lower = item_name.lower()
         for full_path, note in self.data.items():
@@ -65,7 +73,6 @@ class Catalog:
         clean_note = note.strip()
         if clean_note:
             self.data[clean_path] = clean_note
-        # Atomic replace prevents catalog corruption on crash or concurrent AI edits.
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.path)
@@ -82,7 +89,7 @@ def sync_folder_desktop_ini(folder_path: str, note: str):
             return
         one_line = " ".join(note.splitlines())[:250]
         content = f"[.ShellClassInfo]\r\nConfirmFileOp=0\r\nInfoTip={one_line}\r\n"
-        flags = 0x08000000  # CREATE_NO_WINDOW
+        flags = 0x08000000
         if ini_path.exists():
             subprocess.run(["attrib", "-h", "-s", str(ini_path)], capture_output=True, creationflags=flags)
         ini_path.write_text(content, encoding="utf-16")
@@ -141,70 +148,123 @@ def local_auto_suggest(target_path: str) -> str:
     return ""
 
 
+def _url_to_path(location_url: str) -> str | None:
+    if not location_url or not location_url.lower().startswith("file:///"):
+        return None
+    raw = urllib.parse.unquote(location_url[8:]).replace("/", "\\")
+    return raw if os.path.exists(raw) else None
+
+
 def run_app():
     import tkinter as tk
-    import keyboard
+    import pythoncom
     import uiautomation as auto
-    import win32clipboard
+    import win32com.client
+    import win32event
     import win32gui
 
-    # shortcut: uses Explorer's Ctrl+Shift+C to grab the selected path; upgrade to Shell COM IShellWindows if clipboard timing flakes.
-    def get_selected_path() -> str | None:
-        old_clip = None
+    # Single-instance guard so double-clicking .pyw twice never spawns duplicate listeners.
+    mutex = win32event.CreateMutex(None, False, "Global\\FileNotesSingleInstanceMutex")
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        return
+
+    def get_active_tab_title(hwnd: int) -> str | None:
         try:
-            win32clipboard.OpenClipboard()
-            if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
-                old_clip = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
-            win32clipboard.EmptyClipboard()
+            win = auto.ControlFromHandle(hwnd)
+            for ctrl, _ in auto.WalkControl(win, maxDepth=6):
+                if ctrl.ControlTypeName == "TabItemControl":
+                    sel = ctrl.GetSelectionItemPattern()
+                    if sel and sel.IsSelected:
+                        return ctrl.Name
         except Exception:
             pass
-        finally:
-            try:
-                win32clipboard.CloseClipboard()
-            except Exception:
-                pass
-
-        time.sleep(0.15)
-        keyboard.send("ctrl+shift+c")
-        time.sleep(0.18)
-
-        copied = None
-        try:
-            win32clipboard.OpenClipboard()
-            if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
-                copied = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
-            if old_clip is not None:
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardText(old_clip, win32clipboard.CF_UNICODETEXT)
-        except Exception:
-            pass
-        finally:
-            try:
-                win32clipboard.CloseClipboard()
-            except Exception:
-                pass
-
-        if copied:
-            first = copied.splitlines()[0].strip().strip('"')
-            if os.path.exists(first):
-                return first
         return None
 
-    # shortcut: reads Explorer/File-Picker address bar via UIA; upgrade to IShellWindows if Windows changes the toolbar control name.
+    def get_shell_doc_for_hwnd(hwnd: int):
+        """Queries Windows Shell COM directly—no clipboard or simulated keystrokes."""
+        pythoncom.CoInitialize()
+        try:
+            shell = win32com.client.Dispatch("Shell.Application")
+            matches = []
+            for w in shell.Windows():
+                try:
+                    if int(w.HWND) == hwnd:
+                        matches.append(w)
+                except Exception:
+                    continue
+            if not matches:
+                return None
+            if len(matches) == 1:
+                return matches[0].Document
+            # Windows 11 tabbed Explorer: match selected tab title against folder name.
+            tab_title = get_active_tab_title(hwnd)
+            if tab_title:
+                for w in matches:
+                    try:
+                        folder_path = _url_to_path(w.LocationURL) or w.Document.Folder.Self.Path
+                        if Path(folder_path).name.lower() == tab_title.lower() or folder_path.lower().startswith(tab_title.lower()):
+                            return w.Document
+                    except Exception:
+                        continue
+            return matches[-1].Document
+        finally:
+            pythoncom.CoUninitialize()
+
+    def get_selected_path() -> str | None:
+        hwnd = win32gui.GetForegroundWindow()
+        cls = win32gui.GetClassName(hwnd)
+        if cls == "CabinetWClass":
+            doc = get_shell_doc_for_hwnd(hwnd)
+            if doc:
+                try:
+                    items = doc.SelectedItems()
+                    if items.Count > 0:
+                        p = items.Item(0).Path
+                        if os.path.exists(p):
+                            return p
+                except Exception:
+                    pass
+        # Fallback for Desktop or Open/Save File Picker (#32770): read focused UIA item.
+        try:
+            focused = auto.GetFocusedControl()
+            while focused and focused.ControlTypeName != "ListItemControl":
+                focused = focused.GetParentControl()
+            if focused and focused.Name:
+                folder = get_folder_for_hwnd(hwnd)
+                if folder:
+                    candidate = os.path.join(folder, focused.Name)
+                    if os.path.exists(candidate):
+                        return candidate
+                    for entry in os.scandir(folder):
+                        if entry.name.lower() == focused.Name.lower() or Path(entry.name).stem.lower() == focused.Name.lower():
+                            return entry.path
+        except Exception:
+            pass
+        return None
+
     def get_folder_for_hwnd(hwnd: int) -> str | None:
         cls = win32gui.GetClassName(hwnd)
         if cls in ("Progman", "WorkerW"):
             return str(Path.home() / "Desktop")
-        if cls in ("CabinetWClass", "#32770"):
-            try:
-                win = auto.ControlFromHandle(hwnd)
-                for ctrl, _ in auto.WalkControl(win, maxDepth=10):
-                    if ctrl.ControlTypeName == "ToolBarControl" and ctrl.Name.startswith("Address: "):
-                        addr = ctrl.Name.replace("Address: ", "", 1).strip()
-                        if os.path.isdir(addr):
-                            return addr
-            except Exception:
-                pass
+        if cls == "CabinetWClass":
+            doc = get_shell_doc_for_hwnd(hwnd)
+            if doc:
+                try:
+                    p = doc.Folder.Self.Path
+                    if os.path.isdir(p):
+                        return p
+                except Exception:
+                    pass
+        # Fallback for Open/Save File Picker (#32770)
+        try:
+            win = auto.ControlFromHandle(hwnd)
+            for ctrl, _ in auto.WalkControl(win, maxDepth=10):
+                if ctrl.ControlTypeName == "ToolBarControl" and ctrl.Name.startswith("Address: "):
+                    addr = ctrl.Name.replace("Address: ", "", 1).strip()
+                    if os.path.isdir(addr):
+                        return addr
+        except Exception:
+            pass
         return None
 
     catalog = Catalog(CATALOG_PATH)
@@ -231,6 +291,8 @@ def run_app():
 
     def open_editor(target_path: str):
         nonlocal editor_open
+        if editor_open:
+            return
         editor_open = True
         tip.withdraw()
 
@@ -272,14 +334,20 @@ def run_app():
         win.bind("<Escape>", close_win)
         win.protocol("WM_DELETE_WINDOW", close_win)
 
-    def trigger_editor():
-        if editor_open:
+    def hotkey_loop():
+        """Uses native Win32 RegisterHotKey so Alt+N never hangs or interferes with modifiers."""
+        user32 = ctypes.windll.user32
+        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_N):
             return
-        def worker():
-            target = get_selected_path()
-            if target:
-                root.after(0, open_editor, target)
-        threading.Thread(target=worker, daemon=True).start()
+        msg = wintypes.MSG()
+        try:
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID and not editor_open:
+                    target = get_selected_path()
+                    if target:
+                        root.after(0, open_editor, target)
+        finally:
+            user32.UnregisterHotKey(None, HOTKEY_ID)
 
     def hover_loop():
         with auto.UIAutomationInitializerInThread():
@@ -305,21 +373,29 @@ def run_app():
                     continue
                 try:
                     ctrl = auto.ControlFromPoint(x, y)
-                    if not ctrl or ctrl.ControlTypeName not in ("ListItemControl", "TextControl", "EditControl") or not ctrl.Name:
+                    # Walk up to ListItemControl so hovering over Size/Date columns still resolves the item name.
+                    item_ctrl = ctrl
+                    for _ in range(4):
+                        if not item_ctrl or item_ctrl.ControlTypeName == "ListItemControl":
+                            break
+                        item_ctrl = item_ctrl.GetParentControl()
+                    target_ctrl = item_ctrl if (item_ctrl and item_ctrl.ControlTypeName == "ListItemControl") else ctrl
+                    if not target_ctrl or target_ctrl.ControlTypeName not in ("ListItemControl", "TextControl", "EditControl") or not target_ctrl.Name:
                         continue
                     folder = get_folder_for_hwnd(hwnd)
                     if not folder:
                         continue
-                    note = catalog.find_in_folder(folder, ctrl.Name)
+                    note = catalog.find_in_folder(folder, target_ctrl.Name)
                     if note:
-                        shown_for = (folder, ctrl.Name)
+                        shown_for = (folder, target_ctrl.Name)
                         root.after(0, show_tip, x, y, note)
                 except Exception:
                     pass
 
-    keyboard.add_hotkey(HOTKEY, trigger_editor)
+    threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=hover_loop, daemon=True).start()
     root.mainloop()
+    _ = mutex
 
 
 def self_test():

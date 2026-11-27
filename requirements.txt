@@ -1,3 +1,2 @@
 uiautomation
 pywin32
-keyboard
