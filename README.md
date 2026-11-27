@@ -1,6 +1,6 @@
 # FileNotes
 
-Lightweight Windows background utility that shows your custom notes when you hover over **any folder, `.zip` archive, or file** (`.ino`, `.py`, `.pdf`, etc.) across all drives (`C:`, `D:`, `E:`, Desktop, and Open/Save file pickers).
+Lightweight Windows background utility that shows your custom notes alongside file/folder metadata in one unified hover popup across **any folder, `.zip` archive, or file** (`.ino`, `.py`, `.pdf`, etc.) on all drives (`C:`, `D:`, `E:`, Desktop, and Open/Save file pickers).
 
 Notes live in a single plain `catalog.json` next to the script, so local AI agents (like Antigravity) can read and write descriptions without scanning your whole drive.
 
@@ -22,7 +22,7 @@ Notes live in a single plain `catalog.json` next to the script, so local AI agen
 - **Add / Edit a note:** Left-click any file, `.zip`, or folder in File Explorer (or a File Picker) and press **`Ctrl + Alt + N`**.
 - **Save:** Press **`Ctrl + Enter`** (or click **Save**). Leaving the box blank removes the note.
 - **On-demand Auto-Fill (100% local, zero API):** Click **Auto-Fill (Local)** to pull leading comments from code files (`.ino`, `.py`, `.cpp`, etc.) or the `SKILL.md` / `README.md` description from folders and `.zip` archives.
-- **View on hover:** Rest your cursor on the item for ~0.4 seconds. Folder notes also sync to Windows' native `desktop.ini` InfoTip.
+- **View on hover:** Rest your cursor on the item for ~0.45 seconds. Your note and item metadata (size/modified date or folder item count) appear together in a single card positioned cleanly above the cursor so Windows' native tooltip never covers it.
 
 ## Auto-Start on Windows Boot (Optional)
 
