@@ -28,18 +28,19 @@ WM_HOTKEY = 0x0312
 HOTKEY_ID = 1
 
 KEY_CODES: dict[str, int] = {
-    "apps": 0x5D,       # Context Menu key (between Alt and Ctrl)
+    "apps": 0x5D,       # Context Menu key (between right Alt and Ctrl)
     "menu": 0x5D,
     "space": 0x20,
     "insert": 0x2D,
     "pause": 0x13,
     "scrolllock": 0x91,
     **{f"f{i}": 0x6F + i for i in range(1, 13)},
-    **{chr(c): c for c in range(ord("a"), ord("z") + 1)},
+    # Win32 virtual-key codes for A-Z match uppercase ASCII (0x41-0x5A).
+    **{chr(c).lower(): c for c in range(ord("A"), ord("Z") + 1)},
     **{str(d): ord(str(d)) for d in range(10)},
 }
 MOD_MAP = {"alt": MOD_ALT, "ctrl": MOD_CONTROL, "control": MOD_CONTROL, "shift": MOD_SHIFT}
-DEFAULT_HOTKEY = "apps"  # Single-press Menu/Context key (0x5D); fallback: "alt+q"
+DEFAULT_HOTKEY = "apps"
 
 
 def load_hotkey_spec() -> str:
@@ -194,22 +195,28 @@ def _url_to_path(location_url: str) -> str | None:
     return raw if os.path.exists(raw) else None
 
 
-def check_hotkeys():
+def check_hotkeys(custom_specs: list[str] | None = None):
     """Tests candidate hotkeys on this Windows session so the user can pick a free one."""
     user32 = ctypes.windll.user32
     candidates = [
-        ("apps (Menu key between Alt & Ctrl)", "apps"),
+        ("apps (Menu key between right Alt & Ctrl)", "apps"),
         ("alt+q", "alt+q"),
-        ("alt+space (Windows system menu - usually taken)", "alt+space"),
         ("ctrl+alt+n", "ctrl+alt+n"),
         ("f9", "f9"),
+        ("alt+space (avoid: overrides window menu)", "alt+space"),
     ]
+    for spec in custom_specs or []:
+        candidates.append((spec, spec))
     for label, spec in candidates:
-        mods, vk = parse_hotkey(spec)
+        try:
+            mods, vk = parse_hotkey(spec)
+        except ValueError as err:
+            print(f"{label:48} -> INVALID ({err})")
+            continue
         ok = bool(user32.RegisterHotKey(None, 99, mods, vk))
         if ok:
             user32.UnregisterHotKey(None, 99)
-        print(f"{label:52} -> {'FREE' if ok else 'IN USE / RESERVED'}")
+        print(f"{label:48} -> {'FREE' if ok else 'IN USE / RESERVED'}")
 
 
 def run_app():
@@ -406,9 +413,13 @@ def run_app():
             editor_open = False
             win.destroy()
 
-        def save(_e=None):
+        def save(event=None):
+            # Shift+Enter inserts a newline instead of saving.
+            if event is not None and (event.state & 0x0001):
+                return None
             catalog.set(target_path, txt.get("1.0", "end"))
             close_win()
+            return "break"
 
         def autofill():
             s = local_auto_suggest(target_path)
@@ -418,8 +429,9 @@ def run_app():
 
         tk.Button(btns, text="Auto-Fill (Local)", command=autofill, bg="#3A3A3A", fg="#FFFFFF", bd=0, padx=10, pady=4).pack(side="left")
         tk.Button(btns, text="Cancel", command=close_win, bg="#3A3A3A", fg="#FFFFFF", bd=0, padx=10, pady=4).pack(side="right", padx=(6, 0))
-        tk.Button(btns, text="Save (Ctrl+Enter)", command=save, bg="#0078D4", fg="#FFFFFF", bd=0, padx=12, pady=4).pack(side="right")
+        tk.Button(btns, text="Save (Enter)", command=save, bg="#0078D4", fg="#FFFFFF", bd=0, padx=12, pady=4).pack(side="right")
 
+        txt.bind("<Return>", save)
         win.bind("<Control-Return>", save)
         win.bind("<Escape>", close_win)
         win.protocol("WM_DELETE_WINDOW", close_win)
@@ -526,6 +538,7 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         self_test()
     elif "--check-keys" in sys.argv:
-        check_hotkeys()
+        idx = sys.argv.index("--check-keys")
+        check_hotkeys(sys.argv[idx + 1 :])
     else:
         run_app()

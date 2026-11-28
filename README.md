@@ -18,12 +18,36 @@ cd FileNotes
 
 ## Usage
 
-- **Add / Edit a note:** Left-click any file, `.zip`, or folder in File Explorer (or a File Picker) and press the **Menu / Context key** (`apps`, located between right `Alt` and `Ctrl` on your keyboard).
-  - If your keyboard lacks a Menu key, FileNotes automatically falls back to **`Alt + Q`** (or edit `config.json` to set `"hotkey": "alt+q"` or `"f9"`).
-  - Run `python file_notes.pyw --check-keys` anytime to check which hotkeys are free on your PC.
-- **Save:** Press **`Ctrl + Enter`** (or click **Save**). Leaving the box blank removes the note.
+- **Add / Edit a note:** Left-click any file, `.zip`, or folder in File Explorer (or a File Picker) and press the **Menu / Context key** (`apps`, the single key between right `Alt` and `Ctrl`).
+- **Save / Newline:** Press **`Enter`** to save immediately (or **`Shift + Enter`** to add a new line). Leaving the box blank removes the note.
 - **On-demand Auto-Fill (100% local, zero API):** Click **Auto-Fill (Local)** to pull leading comments from code files (`.ino`, `.py`, `.cpp`, etc.) or the `SKILL.md` / `README.md` description from folders and `.zip` archives.
 - **View on hover:** Rest your cursor on the item for ~0.45 seconds. Your concise note pops up cleanly above the cursor while Windows' native InfoTip stays below it.
+
+## Customizing Your Hotkey (Checking Key Availability)
+
+Not every keyboard has a Menu (`apps`) key, and some apps reserve shortcuts. Check which hotkeys are free on your PC before changing anything:
+
+```powershell
+python file_notes.pyw --check-keys
+```
+
+You can also test any custom combination directly:
+
+```powershell
+python file_notes.pyw --check-keys alt+w f8 ctrl+shift+m
+```
+
+To use a different key, open `config.json` (created automatically next to `file_notes.pyw`), change `"hotkey"`, and restart FileNotes:
+
+```json
+{
+  "hotkey": "alt+q"
+}
+```
+
+Supported keys: `apps` (Menu key), `a`-`z`, `0`-`9`, `f1`-`f12`, `insert`, `pause`, `scrolllock`, `space`, combined with `alt`, `ctrl`, or `shift` (e.g., `alt+q`, `f9`, `ctrl+alt+n`).
+
+> **Note:** Avoid `alt+space`—even though `--check-keys` reports it as `FREE`, Windows apps handle `Alt + Space` internally for the window Move/Minimize/Close menu, so claiming it overrides that menu across Explorer and browsers.
 
 ## Local AI Bridge (Antigravity / Claude)
 
@@ -32,3 +56,7 @@ Add this rule to your local AI agent instructions (adjusting the path to where y
 > Before scanning local directories, read `D:\EXTENTIONS\FileNotes\catalog.json` to see existing descriptions of folders, `.zip` archives, and files. Whenever you create or inspect a new tool, skill, or firmware file, add a concise 1-line summary for its full Windows path in `D:\EXTENTIONS\FileNotes\catalog.json`.
 
 Any edit an agent writes to `catalog.json` is picked up automatically on your next hover.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
