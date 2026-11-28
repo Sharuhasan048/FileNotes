@@ -1,6 +1,6 @@
 # FileNotes
 
-Lightweight Windows background utility that displays a clean, concise hover badge with your custom note over **any folder, `.zip` archive, or file** (`.ino`, `.py`, `.pdf`, etc.) across all drives (`C:`, `D:`, `E:`, Desktop, and Open/Save file pickers).
+Lightweight Windows background utility that displays a clean, concise hover badge with your custom note over **any folder, `.zip` archive, or file** (`.ino`, `.py`, `.pdf`, etc.) across all drives, Desktop, and Open/Save file pickers.
 
 Notes live in a single plain `catalog.json` next to the script, so local AI agents (like Antigravity or Claude) can read and write descriptions without scanning your whole drive.
 
@@ -14,7 +14,22 @@ cd FileNotes
 .\setup.bat
 ```
 
-`setup.bat` installs Python (via `winget` if missing), installs `uiautomation` and `pywin32`, runs `--test`, registers a Startup shortcut so FileNotes runs automatically after every reboot, and starts it silently in the background.
+`setup.bat` installs Python (via `winget` if missing), installs `uiautomation` and `pywin32`, runs `--test`, registers a Windows Startup shortcut so FileNotes launches automatically after every reboot, and starts it silently in the background.
+
+## Manual Setup (Without `setup.bat`)
+
+1. Clone or download this repo to any folder (for example, `C:\Tools\FileNotes`).
+2. Install the 2 dependencies:
+   ```powershell
+   pip install -r requirements.txt
+   ```
+3. Run the self-check:
+   ```powershell
+   python file_notes.pyw --test
+   ```
+4. Launch silently by double-clicking `file_notes.pyw` (or running `start pythonw file_notes.pyw`).
+   - `catalog.json` and `config.json` are **created automatically on first run**—no need to create them manually.
+5. **Auto-start on Windows reboot (optional):** Press `Win + R`, type `shell:startup`, press **Enter**, and drop a shortcut to `file_notes.pyw` inside that folder.
 
 ## Usage
 
@@ -37,7 +52,7 @@ You can also test any custom combination directly:
 python file_notes.pyw --check-keys alt+w f8 ctrl+shift+m
 ```
 
-To use a different key, open `config.json` (created automatically next to `file_notes.pyw`), change `"hotkey"`, and restart FileNotes:
+To use a different key, open `config.json` (auto-created next to `file_notes.pyw` on first run), change `"hotkey"`, and restart FileNotes:
 
 ```json
 {
@@ -51,9 +66,9 @@ Supported keys: `apps` (Menu key), `a`-`z`, `0`-`9`, `f1`-`f12`, `insert`, `paus
 
 ## Local AI Bridge (Antigravity / Claude)
 
-Add this rule to your local AI agent instructions (adjusting the path to where you cloned the repo):
+Add this rule to your local AI agent instructions (replacing `<path-to-FileNotes>` with your actual folder, e.g. `C:\Tools\FileNotes`):
 
-> Before scanning local directories, read `D:\EXTENTIONS\FileNotes\catalog.json` to see existing descriptions of folders, `.zip` archives, and files. Whenever you create or inspect a new tool, skill, or firmware file, add a concise 1-line summary for its full Windows path in `D:\EXTENTIONS\FileNotes\catalog.json`.
+> Before scanning local directories, read `<path-to-FileNotes>\catalog.json` to see existing descriptions of folders, `.zip` archives, and files. Whenever you create or inspect a new tool, skill, or firmware file, add a concise 1-line summary for its full Windows path in `<path-to-FileNotes>\catalog.json`.
 
 Any edit an agent writes to `catalog.json` is picked up automatically on your next hover.
 
