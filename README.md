@@ -2,36 +2,30 @@
 
 Lightweight Windows background utility that displays a clean, concise hover badge with your custom note over **any folder, `.zip` archive, or file** (`.ino`, `.py`, `.pdf`, etc.) across all drives (`C:`, `D:`, `E:`, Desktop, and Open/Save file pickers).
 
-Notes live in a single plain `catalog.json` next to the script, so local AI agents (like Antigravity) can read and write descriptions without scanning your whole drive.
+Notes live in a single plain `catalog.json` next to the script, so local AI agents (like Antigravity or Claude) can read and write descriptions without scanning your whole drive.
 
-## Setup
+## One-Click / AI-Assisted Setup
 
-1. Clone or download this repo anywhere (for example, `D:\EXTENTIONS\FileNotes`).
-2. Install the 2 dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-3. Run the self-check:
-   ```powershell
-   python file_notes.pyw --test
-   ```
-4. Start it silently: double-click `file_notes.pyw` (or run `start pythonw file_notes.pyw`).
+Run `setup.bat` (or ask your local AI agent to clone the repo and run `setup.bat`):
+
+```powershell
+git clone https://github.com/Sharuhasan048/FileNotes.git
+cd FileNotes
+.\setup.bat
+```
+
+`setup.bat` installs Python (via `winget` if missing), installs `uiautomation` and `pywin32`, runs `--test`, registers a Startup shortcut so FileNotes runs automatically after every reboot, and starts it silently in the background.
 
 ## Usage
 
-- **Add / Edit a note:** Left-click any file, `.zip`, or folder in File Explorer (or a File Picker) and press **`Ctrl + Alt + N`**.
+- **Add / Edit a note:** Left-click any file, `.zip`, or folder in File Explorer (or a File Picker) and press the **Menu / Context key** (`apps`, located between right `Alt` and `Ctrl` on your keyboard).
+  - If your keyboard lacks a Menu key, FileNotes automatically falls back to **`Alt + Q`** (or edit `config.json` to set `"hotkey": "alt+q"` or `"f9"`).
+  - Run `python file_notes.pyw --check-keys` anytime to check which hotkeys are free on your PC.
 - **Save:** Press **`Ctrl + Enter`** (or click **Save**). Leaving the box blank removes the note.
 - **On-demand Auto-Fill (100% local, zero API):** Click **Auto-Fill (Local)** to pull leading comments from code files (`.ino`, `.py`, `.cpp`, etc.) or the `SKILL.md` / `README.md` description from folders and `.zip` archives.
-- **View on hover:** Rest your cursor on the item for ~0.45 seconds. Your concise note pops up cleanly above the cursor while Windows' native InfoTip stays below it—zero overlap and zero clutter.
+- **View on hover:** Rest your cursor on the item for ~0.45 seconds. Your concise note pops up cleanly above the cursor while Windows' native InfoTip stays below it.
 
-## Auto-Start on Windows Boot (Optional)
-
-If you don't add it to Startup, you'll need to double-click `file_notes.pyw` after each reboot. To run it automatically:
-
-1. Press `Win + R`, type `shell:startup`, and press **Enter**.
-2. Right-click `file_notes.pyw` → **Show more options** → **Create shortcut**, and move that shortcut into the Startup folder.
-
-## Local AI Bridge (Antigravity / Agents)
+## Local AI Bridge (Antigravity / Claude)
 
 Add this rule to your local AI agent instructions (adjusting the path to where you cloned the repo):
 

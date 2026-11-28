@@ -14,17 +14,59 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 CATALOG_PATH = BASE_DIR / "catalog.json"
+CONFIG_PATH = BASE_DIR / "config.json"
 HOVER_DELAY = 0.45
 POLL_INTERVAL = 0.12
 TEXT_EXTS = {".ino", ".py", ".cpp", ".c", ".h", ".m", ".js", ".ts", ".md", ".txt"}
 
-# Win32 RegisterHotKey constants: Ctrl + Alt + N
+# Win32 RegisterHotKey constants
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000
-VK_N = 0x4E
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 1
+
+KEY_CODES: dict[str, int] = {
+    "apps": 0x5D,       # Context Menu key (between Alt and Ctrl)
+    "menu": 0x5D,
+    "space": 0x20,
+    "insert": 0x2D,
+    "pause": 0x13,
+    "scrolllock": 0x91,
+    **{f"f{i}": 0x6F + i for i in range(1, 13)},
+    **{chr(c): c for c in range(ord("a"), ord("z") + 1)},
+    **{str(d): ord(str(d)) for d in range(10)},
+}
+MOD_MAP = {"alt": MOD_ALT, "ctrl": MOD_CONTROL, "control": MOD_CONTROL, "shift": MOD_SHIFT}
+DEFAULT_HOTKEY = "apps"  # Single-press Menu/Context key (0x5D); fallback: "alt+q"
+
+
+def load_hotkey_spec() -> str:
+    if not CONFIG_PATH.exists():
+        CONFIG_PATH.write_text(json.dumps({"hotkey": DEFAULT_HOTKEY}, indent=2), encoding="utf-8")
+        return DEFAULT_HOTKEY
+    try:
+        cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        return str(cfg.get("hotkey", DEFAULT_HOTKEY)).strip().lower() or DEFAULT_HOTKEY
+    except (OSError, json.JSONDecodeError):
+        return DEFAULT_HOTKEY
+
+
+def parse_hotkey(spec: str) -> tuple[int, int]:
+    """Parses strings like 'apps', 'alt+q', or 'ctrl+alt+n' into (modifiers, vk_code)."""
+    parts = [p.strip().lower() for p in spec.split("+") if p.strip()]
+    if not parts:
+        raise ValueError("Empty hotkey")
+    mods = MOD_NOREPEAT
+    for m in parts[:-1]:
+        if m not in MOD_MAP:
+            raise ValueError(f"Unknown modifier: {m}")
+        mods |= MOD_MAP[m]
+    key = parts[-1]
+    if key not in KEY_CODES:
+        raise ValueError(f"Unknown key: {key}")
+    return mods, KEY_CODES[key]
 
 
 class Catalog:
@@ -150,6 +192,24 @@ def _url_to_path(location_url: str) -> str | None:
         return None
     raw = urllib.parse.unquote(location_url[8:]).replace("/", "\\")
     return raw if os.path.exists(raw) else None
+
+
+def check_hotkeys():
+    """Tests candidate hotkeys on this Windows session so the user can pick a free one."""
+    user32 = ctypes.windll.user32
+    candidates = [
+        ("apps (Menu key between Alt & Ctrl)", "apps"),
+        ("alt+q", "alt+q"),
+        ("alt+space (Windows system menu - usually taken)", "alt+space"),
+        ("ctrl+alt+n", "ctrl+alt+n"),
+        ("f9", "f9"),
+    ]
+    for label, spec in candidates:
+        mods, vk = parse_hotkey(spec)
+        ok = bool(user32.RegisterHotKey(None, 99, mods, vk))
+        if ok:
+            user32.UnregisterHotKey(None, 99)
+        print(f"{label:52} -> {'FREE' if ok else 'IN USE / RESERVED'}")
 
 
 def run_app():
@@ -282,7 +342,6 @@ def run_app():
     root = tk.Tk()
     root.withdraw()
 
-    # High-contrast compact badge with visible border so it never blends into dark Explorer.
     tip = tk.Toplevel(root)
     tip.overrideredirect(True)
     tip.attributes("-topmost", True)
@@ -370,7 +429,16 @@ def run_app():
 
     def hotkey_loop():
         user32 = ctypes.windll.user32
-        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_N):
+        registered = False
+        for spec in (load_hotkey_spec(), "alt+q", "ctrl+alt+n"):
+            try:
+                mods, vk = parse_hotkey(spec)
+                if user32.RegisterHotKey(None, HOTKEY_ID, mods, vk):
+                    registered = True
+                    break
+            except ValueError:
+                continue
+        if not registered:
             return
         msg = wintypes.MSG()
         try:
@@ -431,6 +499,10 @@ def run_app():
 
 
 def self_test():
+    assert parse_hotkey("apps") == (MOD_NOREPEAT, 0x5D)
+    assert parse_hotkey("alt+q") == (MOD_ALT | MOD_NOREPEAT, 0x51)
+    assert parse_hotkey("ctrl+alt+n") == (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4E)
+
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         cat = Catalog(tmp / "catalog.json")
@@ -453,5 +525,7 @@ def self_test():
 if __name__ == "__main__":
     if "--test" in sys.argv:
         self_test()
+    elif "--check-keys" in sys.argv:
+        check_hotkeys()
     else:
         run_app()
