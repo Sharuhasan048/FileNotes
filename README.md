@@ -14,7 +14,7 @@ cd FileNotes
 .\setup.bat
 ```
 
-`setup.bat` installs Python (via `winget` if missing), installs `uiautomation` and `pywin32`, runs `--test`, registers a Windows Startup shortcut so FileNotes launches automatically after every reboot, and starts it silently in the background.
+`setup.bat` installs Python (via `winget` if missing), installs `uiautomation` and `pywin32`, runs `--test`, registers a Startup shortcut so FileNotes launches automatically after every reboot (~4 seconds after login while Python loads), and starts it silently in the background.
 
 ## Manual Setup (Without `setup.bat`)
 
@@ -28,7 +28,7 @@ cd FileNotes
    python file_notes.pyw --test
    ```
 4. Launch silently by double-clicking `file_notes.pyw` (or running `start pythonw file_notes.pyw`).
-   - `catalog.json` and `config.json` are **created automatically on first run**—no need to create them manually.
+   - `catalog.json` and `config.json` are **created automatically on first run**—no need to create them manually (and you should not open/edit them as `.pyw` scripts or keep empty JSON files if not needed yet; deleting them is safe because the script recreates them when needed).
 5. **Auto-start on Windows reboot (optional):** Press `Win + R`, type `shell:startup`, press **Enter**, and drop a shortcut to `file_notes.pyw` inside that folder.
 
 ## Usage
@@ -66,7 +66,7 @@ Supported keys: `apps` (Menu key), `a`-`z`, `0`-`9`, `f1`-`f12`, `insert`, `paus
 
 ## Local AI Bridge (Antigravity / Claude)
 
-Add this rule to your local AI agent instructions (replacing `<path-to-FileNotes>` with your actual folder, e.g. `C:\Tools\FileNotes`):
+Add this rule to your local AI agent instructions (replacing `<path-to-FileNotes>` with your actual folder, e.g. `E:\Project\FileNotes`):
 
 > Before scanning local directories, read `<path-to-FileNotes>\catalog.json` to see existing descriptions of folders, `.zip` archives, and files. Whenever you create or inspect a new tool, skill, or firmware file, add a concise 1-line summary for its full Windows path in `<path-to-FileNotes>\catalog.json`.
 
