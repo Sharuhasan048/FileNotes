@@ -228,7 +228,8 @@ def run_app():
     import win32event
     import win32gui
 
-    mutex = win32event.CreateMutex(None, False, "Global\\FileNotesSingleInstanceMutex")
+    # Keep the mutex handle alive for the full process lifetime so Windows never releases it early.
+    _mutex = win32event.CreateMutex(None, False, "Global\\FileNotesSingleInstanceMutex")
     if ctypes.windll.kernel32.GetLastError() == 183:
         return
 
@@ -414,7 +415,6 @@ def run_app():
             win.destroy()
 
         def save(event=None):
-            # Shift+Enter inserts a newline instead of saving.
             if event is not None and (event.state & 0x0001):
                 return None
             catalog.set(target_path, txt.get("1.0", "end"))
@@ -507,7 +507,6 @@ def run_app():
     threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=hover_loop, daemon=True).start()
     root.mainloop()
-    _ = mutex
 
 
 def self_test():
